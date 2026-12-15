@@ -5,6 +5,8 @@ Sources
   chunithm, ongeki  arcade-songs (zetaraku), which tracks the official JP lists
   sdvx              SDVX INDEX (sdvxindex.com), which has a jacket per chart
                     (INF/GRV/HVN/VVD/XCD/MXM art), not just one per song
+  iidx              Tachi (github.com/zkldi/Tachi), SP charts, newest
+                    arcade version; IIDX has no jackets
 
 Output (served by GitHub Pages, read by index.html):
   data/<game>.json         {"songs": [{t, a, c, img, k, s: [[diff, level, img?]]}]}
@@ -25,6 +27,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCADE_SRC = os.environ.get('ARCADE_SRC', 'https://dp4p6x0xfi5o9.cloudfront.net').rstrip('/')
 SDVX_SONGS = os.environ.get('SDVX_SONGS') or os.path.join(ROOT, 'sources', 'sdvx-songs.json')
+TACHI_SRC = os.environ.get('TACHI_SRC', 'https://raw.githubusercontent.com/zkldi/Tachi/main/db/seeds').rstrip('/')
 JACKET_PX = 160   # site shows 36–52 px; 160 stays sharp on 3x phone screens
 UA = {'User-Agent': 'arcade-data-builder (+https://github.com/boobufestu/arcade-data)'}
 
@@ -114,9 +117,39 @@ def from_sdvx_index():
     return out
 
 
+def from_tachi_iidx():
+    """SP charts from the newest arcade version in Tachi's song database.
+
+    IIDX has no song jackets, so songs come without images (the site shows
+    its IIDX tile). Beginner and 2dxtra / OMNIMIX charts are left out.
+    """
+    songs = json.loads(fetch(f'{TACHI_SRC}/songs-iidx.json'))
+    charts = json.loads(fetch(f'{TACHI_SRC}/charts-iidx-sp.json'))
+    diffs = {'NORMAL': 'normal', 'HYPER': 'hyper', 'ANOTHER': 'another', 'LEGGENDARIA': 'leggendaria'}
+    latest = max(int(v) for ch in charts for v in ch.get('versions', []) if v.isdigit())
+    by_song = {}
+    for ch in charts:
+        d = diffs.get(ch.get('difficulty'))
+        if d and ch.get('isPrimary', True) and str(latest) in ch.get('versions', []):
+            by_song.setdefault(ch['songID'], []).append((d, str(ch.get('level') or '')))
+    order = list(diffs.values())
+    out = []
+    for s in songs:
+        sheets = by_song.get(s['id'])
+        if not sheets or not s.get('title'):
+            continue
+        sheets.sort(key=lambda r: order.index(r[0]))
+        out.append({'t': s['title'], 'a': s.get('artist') or '', 'c': (s.get('data') or {}).get('genre') or '',
+                    'img': None, 'k': (s.get('altTitles') or []) + (s.get('searchTerms') or []),
+                    'sheets': [(d, lv, None) for d, lv in sheets]})
+    print(f'iidx: version {latest}')
+    return out
+
+
 SOURCES = {'chunithm': lambda: from_arcade_songs('chunithm'),
            'ongeki':   lambda: from_arcade_songs('ongeki'),
-           'sdvx':     from_sdvx_index}
+           'sdvx':     from_sdvx_index,
+           'iidx':     from_tachi_iidx}
 
 
 # ── Jackets ────────────────────────────────────────────────────────────────
@@ -157,7 +190,7 @@ def build(game):
     good = lambda j: j[0] if j and ok.get(j[0]) else ''
     rows = []
     for s in songs:
-        rows.append({'t': s['t'], 'a': s['a'], 'c': s['c'], 'img': good(s['img']), 'k': [],
+        rows.append({'t': s['t'], 'a': s['a'], 'c': s['c'], 'img': good(s['img']), 'k': s.get('k') or [],
                      's': [[d, lv] + ([good(j)] if good(j) else []) for d, lv, j in s['sheets']]})
 
     os.makedirs(os.path.join(ROOT, 'data'), exist_ok=True)
